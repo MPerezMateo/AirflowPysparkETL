@@ -1,0 +1,38 @@
+# --- Airflow Specific ---
+logs/
+plugins/
+airflow.db
+airflow.cfg
+webserver_config.py
+unittests.cfg
+.airflow_db_data/
+
+# --- Docker Specific ---
+.env
+docker-compose.override.yml
+# If you store Postgres data in a local folder
+pgdata/
+
+# --- Python & Environment ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.env
+.python-version
+
+# --- ETL & Data Assets ---
+# Ignore the actual data files and local logs to keep the repo light
+assets/logs/*.log
+assets/outputs/*.txt
+assets/outputs/*.csv
+assets/outputs/*.parquet
+!assets/outputs/.gitkeep
+
+# --- IDE & System ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

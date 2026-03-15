@@ -1,0 +1,103 @@
+# This tells docker to download PostGres, name it b2b_origin_database and execute init_source.sql on start
+services:
+  # Airflow DB to store dags, metadata, task states, user, logs configs etc...
+  airflow_db:
+    image: postgres:15
+    container_name: airflow_metadata_db
+    environment: 
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+      - POSTGRES_DB=airflow
+    volumes:
+    - airflow_db_data:/var/lib/postgresql/data # We persist the data to avoid losing info in case of container reboot
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"] # Checks if posgres is ready.
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Container to initialize all Airflow environment
+  airflow-init:
+      build: .
+      container_name: airflow_init_job
+      environment: &airflow_env
+        - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+        - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@airflow_db/airflow
+        - AIRFLOW__CORE__LOAD_EXAMPLES=False
+        - SOURCE_URL=jdbc:postgresql://postgres_source:5432/b2b_db
+        - TARGET_URL=jdbc:postgresql://postgres_target:5432/targetDB
+        - DB_USER=miguel_admin
+        - DB_PASS=password123
+        - PYTHONPATH=/opt/airflow
+      # Here we create inner tables of airflow, creat admin user and gen fake data
+      command: >
+        bash -c "airflow db migrate &&
+        airflow users create --username admin --firstname admin --lastname admin --role Admin --email admin@example.com --password admin &&
+        python /opt/airflow/scripts/fakers/dataGenerator.py"
+      volumes:
+        - .:/opt/airflow
+      depends_on:
+        airflow_db:
+          condition: service_healthy
+        postgres_source:
+          condition: service_healthy
+  
+  # Container having the B2B original table
+  postgres_source:
+    image: postgres:15
+    container_name: b2b_origin_database
+    environment:
+      - POSTGRES_USER=miguel_admin
+      - POSTGRES_PASSWORD=password123
+      - POSTGRES_DB=b2b_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U miguel_admin -d b2b_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  postgres_target:
+    image: postgres:15
+    container_name: target_database
+    environment:
+      - POSTGRES_USER=miguel_admin
+      - POSTGRES_PASSWORD=password123
+      - POSTGRES_DB=targetDB
+    ports:
+      - "5433:5432"
+
+  airflow_webserver:
+    build: .
+    container_name: airflow_ui
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/opt/airflow
+    environment: *airflow_env
+    command: webserver
+
+  # Airflow Scheduler (Will run spakr)
+  airflow_scheduler:
+    build: .
+    container_name: airflow_engine
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres_source:
+        condition: service_started
+      postgres_target:
+        condition: service_started
+    volumes:
+      - .:/opt/airflow
+    environment: *airflow_env
+    command: scheduler
+
+volumes:
+  airflow_db_data:
